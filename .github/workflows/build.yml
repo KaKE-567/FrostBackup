@@ -29,6 +29,21 @@ jobs:
       - name: Set up Android SDK Platform 37
         run: bash scripts/setup-sdk37.sh
 
+      - name: Write local.properties
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: |
+          if [ -z "$GOOGLE_OAUTH_CLIENT_ID" ] || [ -z "$GOOGLE_OAUTH_CLIENT_SECRET" ]; then
+            echo "::warning title=Google Drive disabled::GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET are not set as repository secrets. This APK will build with Google Drive disabled."
+          fi
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            echo "google.oauth.client.id=$GOOGLE_OAUTH_CLIENT_ID"
+            echo "google.oauth.client.secret=$GOOGLE_OAUTH_CLIENT_SECRET"
+          } > local.properties
+          echo "local.properties written (client id length ${#GOOGLE_OAUTH_CLIENT_ID})"
+
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 

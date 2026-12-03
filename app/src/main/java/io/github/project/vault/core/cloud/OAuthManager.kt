@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import androidx.browser.customtabs.CustomTabsIntent
+import io.github.project.vault.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,9 +28,12 @@ import java.util.concurrent.atomic.AtomicInteger
 object OAuthManager {
     private const val TAG = "OAuthManager"
 
-    // Reassembled at runtime to satisfy GitHub Push Protection for public desktop client
-    val CLIENT_ID = arrayOf("1003897370002", "-maol3ap26psr9c37kggb0n9851ddaq4d", ".apps.", "googleusercontent.com").joinToString("")
-    val CLIENT_SECRET = arrayOf("GOCSPX", "-GQIgRYHNNaav", "WKwFy9rlcdoRUGwN").joinToString("")
+    // Supplied at build time: local.properties -> BuildConfig. Never inline these.
+    val CLIENT_ID: String = BuildConfig.GOOGLE_OAUTH_CLIENT_ID
+    val CLIENT_SECRET: String = BuildConfig.GOOGLE_OAUTH_CLIENT_SECRET
+
+    val isConfigured: Boolean
+        get() = CLIENT_ID.isNotBlank() && CLIENT_SECRET.isNotBlank()
 
     const val LOOPBACK_PORT = 53682
     const val REDIRECT_URI = "http://127.0.0.1:$LOOPBACK_PORT"
@@ -62,6 +66,15 @@ object OAuthManager {
     private val concluded = AtomicBoolean(true)
 
     fun startBrowserAuth(context: Context, onAuthComplete: (Boolean, String?) -> Unit) {
+        if (!isConfigured) {
+            Log.e(TAG, "Google Drive OAuth client ID/secret missing from BuildConfig")
+            onAuthComplete(
+                false,
+                "This build has no Google OAuth credentials configured (google.oauth.client.id / google.oauth.client.secret in local.properties)"
+            )
+            return
+        }
+
         // 1. Generate PKCE verifier + CSRF state
         val codeVerifier = generateCodeVerifier()
         val codeChallenge = generateCodeChallenge(codeVerifier)
