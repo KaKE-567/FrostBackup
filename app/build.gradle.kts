@@ -1,8 +1,23 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+// OAuth credentials live in local.properties (gitignored) and reach the app as
+// BuildConfig fields. CI supplies them from repository secrets. Never inline
+// them here — this file is published.
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun cred(key: String): String =
+    (localProps.getProperty(key) ?: "")
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
 
 android {
     namespace = "io.github.project.vault"
@@ -19,6 +34,9 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"${cred("google.oauth.client.id")}\"")
+        buildConfigField("String", "GOOGLE_OAUTH_CLIENT_SECRET", "\"${cred("google.oauth.client.secret")}\"")
     }
 
     signingConfigs {

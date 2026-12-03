@@ -1,0 +1,13 @@
+# Copy to local.properties and fill in. local.properties is gitignored.
+#
+# Google Cloud Console -> APIs & Services -> Credentials -> your OAuth client.
+# Use a "Desktop app" client: the loopback redirect only works with that type.
+#
+# CI: set these as repository secrets and write them into local.properties in
+# the workflow, or the build produces an app with Google Drive disabled.
+
+google.oauth.client.id=<paste your client id here>
+google.oauth.client.secret=<paste your client secret here>
+
+# Standard Android SDK location
+sdk.dir=<path to your android sdk>

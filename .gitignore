@@ -2,3 +2,12 @@
 dist/
 FrostBackup-Debug-APK/
 
+# Local build config. Holds the Google OAuth client credentials.
+# Never commit this file.
+local.properties
+
+# Signing material
+*.jks
+*.p12
+*.pfx
+signing.properties
