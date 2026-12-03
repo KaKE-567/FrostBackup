@@ -81,7 +81,7 @@ class GoogleDriveManager(private val context: Context) : CloudProvider {
 
     suspend fun fetchTokenFromGoogleAccount(account: Account): String? = withContext(Dispatchers.IO) {
         try {
-            val scope = "oauth2:https://www.googleapis.com/auth/drive.file"
+            val scope = "oauth2:${OAuthManager.SCOPE_DRIVE_FILE}"
             val token = GoogleAuthUtil.getToken(context, account, scope)
             accessToken = token
             userEmail = account.name
