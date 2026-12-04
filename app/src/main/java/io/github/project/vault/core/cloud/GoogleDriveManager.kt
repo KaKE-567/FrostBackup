@@ -273,16 +273,20 @@ class GoogleDriveManager(private val context: Context) : CloudProvider {
                 .put(fileBody)
                 .build()
 
-            val uploadResponse = httpClient.newCall(uploadRequest).execute()
-            val isOk = uploadResponse.isSuccessful
-            if (isOk) {
-                cachedBackups = null
-                onProgress(1.0f)
-                Log.d("GoogleDriveManager", "Successfully uploaded ${file.name} to visible FrostBackup folder in Drive")
-            } else {
-                Log.e("GoogleDriveManager", "Upload payload failed: HTTP ${uploadResponse.code} - ${uploadResponse.body?.string()}")
+            // use {} so the response is released on the success path too. Previously the
+            // body was only consumed when the upload failed, leaking a pooled connection
+            // for every successful backup.
+            httpClient.newCall(uploadRequest).execute().use { uploadResponse ->
+                val isOk = uploadResponse.isSuccessful
+                if (isOk) {
+                    cachedBackups = null
+                    onProgress(1.0f)
+                    Log.d("GoogleDriveManager", "Successfully uploaded ${file.name} to visible FrostBackup folder in Drive")
+                } else {
+                    Log.e("GoogleDriveManager", "Upload payload failed: HTTP ${uploadResponse.code} - ${uploadResponse.body?.string()}")
+                }
+                isOk
             }
-            isOk
         } catch (e: Exception) {
             Log.e("GoogleDriveManager", "Exception during upload", e)
             false
@@ -408,10 +412,12 @@ class GoogleDriveManager(private val context: Context) : CloudProvider {
                     .delete()
                     .build()
             } ?: return@withContext false
-            if (response.isSuccessful) {
-                cachedBackups = null
+            response.use { res ->
+                if (res.isSuccessful) {
+                    cachedBackups = null
+                }
+                res.isSuccessful
             }
-            response.isSuccessful
         } catch (e: Exception) {
             Log.e("GoogleDriveManager", "Exception deleting backup", e)
             false

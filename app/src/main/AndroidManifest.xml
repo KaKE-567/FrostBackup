@@ -22,7 +22,7 @@
 
     <uses-sdk
         android:minSdkVersion="26"
-        android:targetSdkVersion="37" />
+        android:targetSdkVersion="36" />
 
     <queries>
         <intent>
@@ -41,7 +41,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppVault"
-        tools:targetApi="37">
+        tools:targetApi="36">
 
         <activity
             android:name=".ui.MainActivity"
@@ -68,6 +68,14 @@
             android:name=".util.RestartActivity"
             android:process=":restart"
             android:theme="@style/Theme.AppVault"
+            android:exported="false" />
+
+        <!-- Holds foreground priority during backup/restore. The FGS permissions were
+             already declared above but no service existed to claim them, so Android
+             froze the process mid-operation as soon as the app backgrounded. -->
+        <service
+            android:name=".core.backup.BackupService"
+            android:foregroundServiceType="dataSync"
             android:exported="false" />
 
         <provider
