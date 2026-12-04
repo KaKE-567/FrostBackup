@@ -26,8 +26,23 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Set up Android SDK Platform 37
-        run: bash scripts/setup-sdk37.sh
+      - name: Install Android SDK Platform 36
+        run: |
+          # sdkmanager is not on PATH on the runner; it lives under cmdline-tools.
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $ANDROID_HOME/cmdline-tools"
+            exit 1
+          fi
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          # A real platform-36 android.jar now, not android-36 copied into a directory
+          # named android-37 with rewritten metadata. If API 37 is ever genuinely
+          # needed, it must be installed the same way -- never faked.
 
       - name: Write local.properties
         env:

@@ -21,12 +21,16 @@ fun cred(key: String): String =
 
 android {
     namespace = "io.github.project.vault"
-    compileSdk = 37
+    // 36, not 37. API 37 (Android 17) was previously "supported" by copying the android-36
+    // platform into a directory named android-37 and rewriting its metadata. That compiles
+    // against 36 stubs while declaring 37 behaviour changes, and disables Lint's NewApi
+    // check. Raise this only against a real installed platform.
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "io.github.project.vault"
         minSdk = 26
-        targetSdk = 37
+        targetSdk = 36
         versionCode = 5
         versionName = "1.0.4"
 

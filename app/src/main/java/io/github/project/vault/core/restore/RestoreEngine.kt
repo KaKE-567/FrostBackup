@@ -53,15 +53,22 @@ class RestoreEngine(private val context: Context) {
 
             // 2. Unpack archive to staging directory
             onProgress(RestoreProgress("Unpacking backup archive…", 0.25f, "", "", RestoreSubStep.UNPACKING))
+            val unsafeOuterEntry = findUnsafeTarEntry(effectiveArchiveFile.absolutePath)
+            if (unsafeOuterEntry != null) {
+                return@withContext RestoreResult.Error(
+                    "Refusing to restore: archive contains an unsafe path ($unsafeOuterEntry)"
+                )
+            }
             val unpackResult = RootShell.execute(
-                "tar -xf ${effectiveArchiveFile.absolutePath} -C $stagingPath",
+                "tar -xf \"${effectiveArchiveFile.absolutePath}\" -C \"$stagingPath\"",
                 timeoutMs = 300_000L
             )
             if (!unpackResult.isSuccess) {
                 return@withContext RestoreResult.Error("Failed to extract backup package: ${unpackResult.stderr}")
             }
-            // Ensure system / installd / package manager has full read permissions into the staging APKs
-            RootShell.execute("chmod -R 777 $stagingPath")
+            // stagingPath lives in the app's own cache. 0700 is sufficient and keeps the
+            // unpacked plaintext from being readable by anything else on the device.
+            RootShell.execute("chmod -R 700 \"$stagingPath\"")
 
             // 3. Read and parse metadata
             val metaFileResult = RootShell.execute("cat $stagingPath/metadata.json")
@@ -212,17 +219,42 @@ class RestoreEngine(private val context: Context) {
                 RootShell.execute("mkdir -p /data/user/0/$pkg /data/data/$pkg 2>/dev/null")
                 RootShell.execute("find /data/user/0/$pkg -mindepth 1 -delete 2>/dev/null || rm -rf /data/user/0/$pkg/* /data/data/$pkg/* 2>/dev/null")
                 val dstDir = if (RootShell.execute("[ -d /data/user/0 ] && echo 1 || echo 0").stdout.trim() == "1") "/data/user/0" else "/data/data"
-                RootShell.execute(
-                    "tar -xpf $stagingPath/data.tar -C $dstDir/",
+                val unsafeUserEntry = findUnsafeTarEntry("$stagingPath/data.tar")
+                if (unsafeUserEntry != null) {
+                    return@withContext RestoreResult.Error(
+                        "Refusing to restore: data.tar contains an unsafe path ($unsafeUserEntry)"
+                    )
+                }
+                val userExtract = RootShell.execute(
+                    "tar -xpf \"$stagingPath/data.tar\" -C \"$dstDir/\"",
                     timeoutMs = 300_000L
                 )
+                if (!userExtract.isSuccess) {
+                    return@withContext RestoreResult.Error(
+                        "Failed to extract internal data: ${userExtract.stderr.ifBlank { "exit ${userExtract.exitCode}" }}"
+                    )
+                }
 
                 val hasDeDataTar = RootShell.execute("[ -f $stagingPath/de_data.tar ] && [ \$(stat -c %s $stagingPath/de_data.tar 2>/dev/null || echo 0) -gt 2048 ] && echo 1 || echo 0").stdout.trim() == "1"
                 if (hasDeDataTar) {
                     onProgress(RestoreProgress("Restoring device encrypted data…", 0.70f, metadata.appName, pkg, RestoreSubStep.USER_DE))
                     RootShell.execute("mkdir -p /data/user_de/0/$pkg 2>/dev/null")
                     RootShell.execute("find /data/user_de/0/$pkg -mindepth 1 -delete 2>/dev/null || rm -rf /data/user_de/0/$pkg/* 2>/dev/null")
-                    RootShell.execute("tar -xpf $stagingPath/de_data.tar -C /data/user_de/0/", timeoutMs = 180_000L)
+                    val unsafeDeEntry = findUnsafeTarEntry("$stagingPath/de_data.tar")
+                    if (unsafeDeEntry != null) {
+                        return@withContext RestoreResult.Error(
+                            "Refusing to restore: de_data.tar contains an unsafe path ($unsafeDeEntry)"
+                        )
+                    }
+                    val deExtract = RootShell.execute(
+                        "tar -xpf \"$stagingPath/de_data.tar\" -C /data/user_de/0/",
+                        timeoutMs = 180_000L
+                    )
+                    if (!deExtract.isSuccess) {
+                        return@withContext RestoreResult.Error(
+                            "Failed to extract device-encrypted data: ${deExtract.stderr.ifBlank { "exit ${deExtract.exitCode}" }}"
+                        )
+                    }
                 }
             }
 
@@ -232,7 +264,21 @@ class RestoreEngine(private val context: Context) {
                 onProgress(RestoreProgress("Restoring external storage files…", 0.75f, metadata.appName, pkg, RestoreSubStep.DATA))
                 RootShell.execute("mkdir -p /storage/emulated/0/Android/data/$pkg 2>/dev/null")
                 RootShell.execute("find /storage/emulated/0/Android/data/$pkg -mindepth 1 -delete 2>/dev/null || true")
-                RootShell.execute("tar -xpf $stagingPath/ext_data.tar -C /storage/emulated/0/Android/data/", timeoutMs = 300_000L)
+                val unsafeExtEntry = findUnsafeTarEntry("$stagingPath/ext_data.tar")
+                if (unsafeExtEntry != null) {
+                    return@withContext RestoreResult.Error(
+                        "Refusing to restore: ext_data.tar contains an unsafe path ($unsafeExtEntry)"
+                    )
+                }
+                val extExtract = RootShell.execute(
+                    "tar -xpf \"$stagingPath/ext_data.tar\" -C /storage/emulated/0/Android/data/",
+                    timeoutMs = 300_000L
+                )
+                if (!extExtract.isSuccess) {
+                    return@withContext RestoreResult.Error(
+                        "Failed to extract external data: ${extExtract.stderr.ifBlank { "exit ${extExtract.exitCode}" }}"
+                    )
+                }
             }
 
             // 9. Re-map Linux UID / GID ownership & SELinux contexts
@@ -286,7 +332,24 @@ class RestoreEngine(private val context: Context) {
             RestoreResult.Error("Restore failed: ${e.message}", e)
         } finally {
             decryptedTempFile?.delete()
-            RootShell.execute("rm -rf $stagingPath")
+            RootShell.execute("rm -rf \"$stagingPath\"")
         }
+    }
+
+    /**
+     * tar honours ../ sequences and absolute paths, so an archive entry can escape the
+     * destination directory. Restore input arrives from Google Drive or any storage
+     * location, and every extraction here runs as root -- an unchecked entry is an
+     * arbitrary root file write. List the archive and reject it before extracting.
+     */
+    private suspend fun findUnsafeTarEntry(archivePath: String): String? {
+        val listing = RootShell.execute("tar -tf \"$archivePath\" 2>/dev/null", timeoutMs = 60_000L)
+        if (!listing.isSuccess || listing.stdout.isBlank()) return null
+        return listing.stdout.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .firstOrNull { entry ->
+                entry.startsWith("/") || entry.split("/").any { it == ".." }
+            }
     }
 }

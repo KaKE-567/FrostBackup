@@ -37,18 +37,21 @@ class BackupEngine(private val context: Context) {
         val payloadPath = "$stagingPath/payload"
 
         // Ensure destination folder is created via root so Android Scoped Storage does not block it
-        RootShell.execute("mkdir -p ${destinationDir.absolutePath}")
-        RootShell.execute("chmod 777 ${destinationDir.absolutePath} 2>/dev/null")
+        RootShell.execute("mkdir -p \"${destinationDir.absolutePath}\"")
+        RootShell.execute("chmod 700 \"${destinationDir.absolutePath}\" 2>/dev/null")
         destinationDir.parentFile?.let { parent ->
-            RootShell.execute("chmod 777 ${parent.absolutePath} 2>/dev/null")
+            RootShell.execute("chmod 700 \"${parent.absolutePath}\" 2>/dev/null")
         }
 
         try {
             val appUid = context.applicationInfo.uid
             onProgress(BackupProgress("Freezing app process…", 0.1f, app.appName, app.packageName, BackupSubStep.PREPARING))
             RootShell.execute("am force-stop ${app.packageName}")
-            RootShell.execute("mkdir -p $payloadPath/apk $payloadPath/keystore")
-            RootShell.execute("chown -R $appUid:$appUid $stagingPath 2>/dev/null && chmod -R 777 $stagingPath && restorecon -R -F $stagingPath 2>/dev/null")
+            RootShell.execute("mkdir -p \"$payloadPath/apk\" \"$payloadPath/keystore\"")
+            // 0700, not 0777: this directory holds decrypted app data and Keystore blobs
+            // between the tar step and the encrypt step. The app owns its own cacheDir, so
+            // nothing else on the device needs to reach it.
+            RootShell.execute("chown -R $appUid:$appUid \"$stagingPath\" 2>/dev/null && chmod -R 700 \"$stagingPath\" && restorecon -R -F \"$stagingPath\" 2>/dev/null")
 
             // 1. Back up APKs
             if (config.includeApk) {
@@ -157,11 +160,14 @@ class BackupEngine(private val context: Context) {
             val rawBundlePath = "$stagingPath/bundle.tar"
             val finalBundlePath = "$stagingPath/$baseFileName"
 
-            val tarResult = RootShell.execute("tar -cf $rawBundlePath -C $payloadPath .", timeoutMs = 300_000L)
+            val tarResult = RootShell.execute("tar -cf \"$rawBundlePath\" -C \"$payloadPath\" .", timeoutMs = 300_000L)
             if (!tarResult.isSuccess) {
                 return@withContext BackupResult.Error("Failed to create backup archive: ${tarResult.stderr}")
             }
-            RootShell.execute("chmod 666 $rawBundlePath")
+            // 0600, not 0666. This is the decrypted tar -- plaintext /data/data contents
+            // plus extracted Keystore blobs -- and it exists only between tar and encrypt.
+            // It must never be world-readable, even briefly.
+            RootShell.execute("chmod 600 \"$rawBundlePath\"")
 
             // 9. Client-Side Encryption
             if (config.encrypt && !config.encryptionPassword.isNullOrBlank()) {
