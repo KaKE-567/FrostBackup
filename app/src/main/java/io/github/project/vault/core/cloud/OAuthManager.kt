@@ -32,8 +32,19 @@ object OAuthManager {
     val CLIENT_ID: String = BuildConfig.GOOGLE_OAUTH_CLIENT_ID
     val CLIENT_SECRET: String = BuildConfig.GOOGLE_OAUTH_CLIENT_SECRET
 
+    // Rejects the placeholder values shipped in local.properties.example. A bare
+    // isNotBlank() check passes "<paste your client id here>", which then fails against
+    // Google with a confusing error instead of the clear "not configured" message.
     val isConfigured: Boolean
-        get() = CLIENT_ID.isNotBlank() && CLIENT_SECRET.isNotBlank()
+        get() = looksReal(CLIENT_ID) && looksReal(CLIENT_SECRET)
+
+    private fun looksReal(value: String): Boolean {
+        if (value.isBlank()) return false
+        if (value.contains("<") || value.contains(">")) return false
+        val lowered = value.lowercase()
+        if (lowered.contains("your-") || lowered.contains("paste ") || lowered.contains("xxxx")) return false
+        return true
+    }
 
     const val LOOPBACK_PORT = 53682
     const val REDIRECT_URI = "http://127.0.0.1:$LOOPBACK_PORT"
